@@ -128,9 +128,22 @@ function card(m,next){
  return h+'</div>'
 }
 
+// Vorzeitig beendet: Rangliste aus allen bis dahin gespielten Spielen
+function ended(all){
+ const done=all.filter(get),t=table(S.order,done),open=t.ties.filter(x=>!x.done),rank=[];
+ t.rows.forEach((p,i)=>rank.push(i&&open.some(x=>x.ids.includes(p.i)&&x.ids.includes(t.rows[i-1].i))?rank[i-1]:i+1));
+ const top=t.rows.filter((p,i)=>rank[i]===1).map(p=>nm(p.i));
+ return `<div class="card champ">Turnier beendet<small>${done.length?(top.length>1?'Gleichauf vorn: ':'Vorn: ')+top.join(', '):'Noch kein Spiel gespielt'}</small></div>`+
+ `<h2>Endstand</h2><div class="card"><table><tr><th>#</th><th>Name</th><th>Sp</th><th>S</th><th>N</th><th>Legs</th></tr>`+t.rows.map((p,i)=>`<tr><td>${rank[i]}</td><td>${nm(p.i)}</td><td>${p.sp}</td><td>${p.w}</td><td>${p.l}</td><td>${p.lf}:${p.la}</td></tr>`).join('')+'</table></div>'+
+ (done.length?'<h2>Gespielt</h2>'+done.map(m=>{const r=get(m);return `<div class="card"><div class="tag">${m.label}</div><div class="vs"><span>${nm(m.a)}</span><span>${r.x} : ${r.y}</span><span>${nm(m.b)}</span></div></div>`}).join(''):'')+
+ '<h2></h2><button data-act="resume" style="width:100%;margin-bottom:8px">Turnier fortsetzen</button>'+newButton()
+}
+const newButton=()=>S.ask==='new'||S.ask===true?`<div class="card">Neues Turnier? Alle Ergebnisse werden gelöscht.<div class="res"><button data-act="no">Abbrechen</button><button data-act="reset" style="color:var(--rd)">Ja, löschen</button></div></div>`:'<button data-act="ask" style="width:100%">Neues Turnier</button>';
+
 function play(){
  const V=build(),all=V.sections.flatMap(s=>s[1]);
  const next=all.find(m=>m.a!=null&&m.b!=null&&!get(m));
+ if(S.ended)return ended(all);
  let h='';
  if(V.final){const med=['🥇','🥈','🥉'];h+=`<div class="card champ">🏆 ${nm(V.final[0])} gewinnt!</div><div class="card">`+V.final.map((p,i)=>`<div>${med[i]||(i+1)+'.'} ${nm(p)}</div>`).join('')+'</div>'}
  // Ausbullen nur abfragen, wenn es für das Weiterkommen zählt
@@ -139,7 +152,9 @@ function play(){
  if(V.byes&&V.byes.length)h+=`<div class="card">Freilos: <b>${V.byes.map(nm).join(', ')}</b></div>`;
  V.sections.forEach(([t,ms])=>{if(!ms.length)return;h+=`<h2>${t}</h2>`+ms.map(m=>card(m,m===next)).join('')});
  V.tables.forEach(T=>{h+=`<h2>${T.title}</h2><div class="card"><table><tr><th>#</th><th>Name</th><th>Sp</th><th>S</th><th>N</th><th>Legs</th></tr>`+T.t.rows.map((p,i)=>`<tr class="${T.done&&S.mode==='gruppen'&&i<2?'q':''}"><td>${i+1}</td><td>${nm(p.i)}</td><td>${p.sp}</td><td>${p.w}</td><td>${p.l}</td><td>${p.lf}:${p.la}</td></tr>`).join('')+'</table></div>'});
- h+='<h2></h2>'+(S.ask?`<div class="card">Turnier wirklich beenden? Alle Ergebnisse werden gelöscht.<div class="res"><button data-act="no">Abbrechen</button><button data-act="reset" style="color:var(--rd)">Ja, löschen</button></div></div>`:'<button data-act="ask" style="width:100%">Neues Turnier</button>');
+ h+='<h2></h2>';
+ if(!V.final)h+=S.ask==='end'?`<div class="card">Turnier jetzt beenden? Die Ergebnisse bleiben erhalten.<div class="res"><button data-act="no">Abbrechen</button><button data-act="end" style="color:var(--rd)">Ja, beenden</button></div></div>`:'<button data-act="askend" style="width:100%;margin-bottom:8px;color:var(--rd)">Turnier vorzeitig beenden</button>';
+ h+=newButton();
  return h
 }
 
@@ -175,12 +190,15 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
  if(a==='start'){const t=S.names.map(x=>x.trim()),err=document.getElementById('err');
   if(t.some(x=>!x)){err.textContent='Bitte alle Namen eintragen.';return}
   if(new Set(t.map(x=>x.toLowerCase())).size<t.length){err.textContent='Jeder Name darf nur einmal vorkommen.';return}
-  S.names=t;S.order=shuffle(t.map((_,i)=>i));S.res={};S.bull={};S.started=true;scrollTo(0,0)}
+  S.names=t;S.order=shuffle(t.map((_,i)=>i));S.res={};S.bull={};S.ended=false;S.started=true;scrollTo(0,0)}
  if(a==='res'){S.res[d.id]={a:+d.a,b:+d.b,x:+d.x,y:+d.y};S.bull={};S.edit=null}
  if(a==='edit')S.edit=d.id;
  if(a==='bull')(S.bull[d.k]=S.bull[d.k]||[]).push(+d.v);
  if(a==='ask')S.ask=true;
  if(a==='no')S.ask=false;
+ if(a==='askend')S.ask='end';
+ if(a==='end'){S.ended=true;S.ask=false;S.edit=null;scrollTo(0,0)}
+ if(a==='resume'){S.ended=false;S.ask=false}
  if(a==='reset'){const k={names:S.names,mode:S.mode,bo:S.bo};S=Object.assign(fresh(),k);scrollTo(0,0)}
  save();render()});
 if(online){status='Verbinde …';connect()}
