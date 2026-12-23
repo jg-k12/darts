@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Darts-Turnier</title>
+<meta name="claude:search" content="Turnier-App für Darts auf dem Handy. Namen eintragen, Paarungen auslosen, Ergebnisse antippen; Tabellen, Halbfinale und Finale werden automatisch berechnet. Modi: Gruppen mit Finalrunde, Jeder gegen jeden, K.o.">
+<style>
+.viewer #app button{display:none}#live{font-size:13px;color:var(--mu);margin-bottom:8px}#host{margin-top:32px;text-align:center}#host button{font-size:13px;min-height:36px;color:var(--mu)}#login{display:none;text-align:left}
+:root{--bg:#f4efe3;--card:#fffdf7;--tx:#17211b;--mu:#667066;--ln:#ddd5c2;--gr:#11734b;--rd:#c42f2f;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#101512;--card:#1a221d;--tx:#eef0e8;--mu:#9aa59c;--ln:#2e3a32;--gr:#2a9d6b;--rd:#e05252}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.4 -apple-system,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 32px)}
+main{max-width:520px;margin:auto}
+h1{margin:4px 0 14px;font-size:28px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);margin:22px 0 8px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:12px;margin-bottom:10px}
+input{width:100%;font-size:17px;padding:11px;margin-bottom:8px;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--tx)}
+button{font:inherit;font-weight:600;min-height:46px;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--tx);padding:8px 12px;touch-action:manipulation}
+button.pri{width:100%;background:var(--gr);border-color:var(--gr);color:var(--on)}
+button.sel{border:2px solid var(--gr);color:var(--gr)}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.col{display:flex;flex-direction:column;gap:8px}.col button{text-align:left}
+small{color:var(--mu);display:block;font-weight:400}
+.next{border:2px solid var(--rd)}.tag{font-size:13px;color:var(--mu);margin-bottom:6px}.next .tag{color:var(--rd);font-weight:700}
+.vs{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;text-align:center;font-weight:700;font-size:19px;overflow-wrap:anywhere}
+.lose{color:var(--mu);font-weight:400}
+.res{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:6px 3px;text-align:right;border-top:1px solid var(--ln)}th{font-size:12px;color:var(--mu);border:0}td:nth-child(2),th:nth-child(2){text-align:left;overflow-wrap:anywhere}
+tr.q td{font-weight:700;color:var(--gr)}
+.champ{text-align:center;font-size:24px;font-weight:800;border:2px solid var(--gr)}
+</style>
+</head>
+<body>
+<main><h1>🎯 Darts-Turnier</h1><div id="live"></div><div id="app"></div>
+<div id="host" hidden><button id="hostbtn">Turnierleitung</button>
+<form id="login" class="card"><input id="mail" type="email" placeholder="E-Mail" autocomplete="username"><input id="pw" type="password" placeholder="Passwort" autocomplete="current-password"><button class="pri">Anmelden</button><p id="lerr" style="color:var(--rd)"></p></form></div></main>
+<script src="config.js"></script>
+<script>
+const KEY='darts-turnier-v1';
+const fresh=()=>({names:['Jannes','','','','',''],mode:'gruppen',bo:3,started:false,order:[],res:{},bull:{},edit:null,ask:false});
+let S=fresh();
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s)S=s}catch(e){}
+// Ohne config.js läuft alles nur lokal
+const online=typeof firebaseConfig!=='undefined'&&!!firebaseConfig;
+let host=!online,remote=null,push=null,status='';
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}if(host&&push)push()};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const nm=i=>i==null?'offen':esc(S.names[i]);
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+
+function roundRobin(ids){const a=[...ids];if(a.length%2)a.push(null);const n=a.length,out=[];
+ for(let r=0;r<n-1;r++){for(let i=0;i<n/2;i++){const x=a[i],y=a[n-1-i];if(x!=null&&y!=null)out.push([x,y])}a.splice(1,0,a.pop())}return out}
+
+// Ergebnis zählt nur, wenn die Paarung noch dieselbe ist
+function get(m){const r=S.res[m.id];return r&&m.a!=null&&m.b!=null&&r.a===m.a&&r.b===m.b?r:null}
+const win=m=>{const r=get(m);return r?(r.x>r.y?m.a:m.b):null};
+const los=m=>{const r=get(m);return r?(r.x>r.y?m.b:m.a):null};
+const mk=(id,label,a,b)=>({id,label,a,b});
+
+function table(ids,ms){
+ const t={};ids.forEach(i=>t[i]={i,sp:0,w:0,l:0,lf:0,la:0});
+ ms.forEach(m=>{const r=get(m);if(!r)return;const A=t[m.a],B=t[m.b];A.sp++;B.sp++;A.lf+=r.x;A.la+=r.y;B.lf+=r.y;B.la+=r.x;t[win(m)].w++;t[los(m)].l++});
+ const key=p=>[p.w,p.lf-p.la,p.lf].join('|');
+ const rows=Object.values(t).sort((a,b)=>b.w-a.w||(b.lf-b.la)-(a.lf-a.la)||b.lf-a.lf);
+ // Gleichstand: direkter Vergleich, danach Ausbullen
+ const out=[],ties=[];
+ for(let s=0;s<rows.length;){let e=s+1;while(e<rows.length&&key(rows[e])===key(rows[s]))e++;
+  const g=rows.slice(s,e),set=g.map(p=>p.i),d={};set.forEach(i=>d[i]=0);
+  ms.forEach(m=>{if(get(m)&&set.includes(m.a)&&set.includes(m.b))d[win(m)]++});
+  g.sort((a,b)=>d[b.i]-d[a.i]);
+  for(let u=0;u<g.length;){let v=u+1;while(v<g.length&&d[g[v].i]===d[g[u].i])v++;
+   const h=g.slice(u,v);if(h.length>1){const k=h.map(p=>p.i).sort().join('-');const o=S.bull[k]||[];
+    h.sort((a,b)=>(o.indexOf(a.i)+1||99)-(o.indexOf(b.i)+1||99));
+    ties.push({k,ids:h.map(p=>p.i),done:o.length>=h.length-1,from:s+u})}
+   out.push(...h);u=v}
+  s=e}
+ return {rows:out,ties}
+}
+
+function build(){
+ const o=S.order,n=o.length,V={sections:[],tables:[],final:null};
+ const ko=(semi)=>{const s1=mk('s1','Halbfinale 1',...semi[0]),s2=mk('s2','Halbfinale 2',...semi[1]);
+  const p3=mk('p3','Spiel um Platz 3',los(s1),los(s2)),f=mk('f','Finale',win(s1),win(s2));
+  V.sections.push(['Halbfinale',[s1,s2]],['Endspiele',[p3,f]]);
+  if(win(f)!=null&&win(p3)!=null)V.final=[win(f),los(f),win(p3),los(p3)]};
+ if(S.mode==='liga'){
+  const ms=roundRobin(o).map((p,i)=>mk('l'+i,'Spiel '+(i+1),...p));
+  const t=table(o,ms),done=ms.every(get);
+  V.sections.push(['Spielplan',ms]);V.tables.push({title:'Tabelle',t,done,need:3});
+  if(done&&t.ties.every(x=>x.from>=3||x.done))V.final=t.rows.map(p=>p.i);
+ }else if(S.mode==='gruppen'){
+  const G=[o.slice(0,Math.ceil(n/2)),o.slice(Math.ceil(n/2))];
+  const M=G.map((g,k)=>roundRobin(g).map((p,i)=>mk('g'+k+i,'Gruppe '+'AB'[k],...p)));
+  const mix=[];for(let i=0;i<Math.max(M[0].length,M[1].length);i++)M.forEach(x=>x[i]&&mix.push(x[i]));
+  V.sections.push(['Gruppenphase',mix]);
+  const q=G.map((g,k)=>{const t=table(g,M[k]),done=M[k].every(get);V.tables.push({title:'Gruppe '+'AB'[k],t,done,need:2});
+   return done&&t.ties.every(x=>x.from>=2||x.done)?[t.rows[0].i,t.rows[1].i]:[null,null]});
+  ko([[q[0][0],q[1][1]],[q[1][0],q[0][1]]]);
+ }else{
+  if(n===4)ko([[o[0],o[1]],[o[2],o[3]]]);
+  else{const byes=8-n,q=[],slot=o.slice(0,byes);let p=byes;
+   while(slot.length<4){const m=mk('v'+q.length,'Viertelfinale '+(q.length+1),o[p],o[p+1]);p+=2;q.push(m);slot.push(win(m))}
+   V.sections.push(['Erste Runde',q]);
+   // Freilose werden auf beide Halbfinals verteilt
+   ko([[slot[0],slot[3]],[slot[1],slot[2]]]);
+   V.byes=o.slice(0,byes)}
+ }
+ return V
+}
+
+function setup(){
+ const modes=[['gruppen','Gruppen + Finalrunde','Zwei Gruppen, die besten 2 ins Halbfinale. Empfohlen.'],['liga','Jeder gegen jeden','Fairste Variante, aber die meisten Spiele'],['ko','K.o.-System','Am schnellsten, wer verliert ist raus (mit Freilosen)']];
+ const n=S.names.length,g=k=>k*(k-1)/2,count={gruppen:g(Math.ceil(n/2))+g(Math.floor(n/2))+4,liga:g(n),ko:n};
+ return `<h2>Spieler (${n})</h2>`+S.names.map((v,i)=>`<input id="n${i}" data-i="${i}" value="${esc(v)}" placeholder="Spieler ${i+1}" maxlength="16" autocomplete="off">`).join('')+
+ `<div class="row"><button data-act="less" ${n<=4?'disabled':''}>− Spieler</button><button data-act="more" ${n>=8?'disabled':''}>+ Spieler</button></div>
+ <h2>Modus</h2><div class="col">`+modes.map(([k,t,d])=>`<button data-act="mode" data-v="${k}" class="${S.mode===k?'sel':''}">${t} · ${count[k]} Spiele<small>${d}</small></button>`).join('')+
+ `</div><h2>Legs pro Spiel</h2><div class="row">`+[1,3,5].map(b=>`<button data-act="bo" data-v="${b}" class="${S.bo===b?'sel':''}">${b===1?'1 Leg':'Best of '+b}</button>`).join('')+
+ `</div><h2></h2><button class="pri" data-act="start">🎲 Auslosen & starten</button><p id="err" style="color:var(--rd)"></p>`
+}
+
+function card(m,next){
+ const r=get(m),open=m.a!=null&&m.b!=null&&(!r||S.edit===m.id),W=win(m),need=(S.bo+1)/2;
+ let h=`<div class="card ${next?'next':''}"><div class="tag">${m.label}${next?' · JETZT AM BOARD':''}</div>
+ <div class="vs"><span class="${r&&W!==m.a?'lose':''}">${nm(m.a)}</span><span>${r?r.x+' : '+r.y:'vs'}</span><span class="${r&&W!==m.b?'lose':''}">${nm(m.b)}</span></div>`;
+ if(open&&(next||S.edit===m.id)){const opts=[];for(let k=0;k<need;k++)opts.push([need,k],[k,need]);
+  h+=`<div class="res">`+opts.map(([x,y])=>`<button data-act="res" data-id="${m.id}" data-a="${m.a}" data-b="${m.b}" data-x="${x}" data-y="${y}">${nm(x>y?m.a:m.b)}<small>gewinnt ${need>1?Math.max(x,y)+':'+Math.min(x,y):''}</small></button>`).join('')+`</div>`}
+ else if(m.a!=null&&m.b!=null&&S.edit!==m.id)h+=`<div class="res" style="grid-template-columns:1fr"><button data-act="edit" data-id="${m.id}">${r?'Ergebnis ändern':'Dieses Spiel vorziehen'}</button></div>`;
+ return h+'</div>'
+}
+
+function play(){
+ const V=build(),all=V.sections.flatMap(s=>s[1]);
+ const next=all.find(m=>m.a!=null&&m.b!=null&&!get(m));
+ let h='';
+ if(V.final){const med=['🥇','🥈','🥉'];h+=`<div class="card champ">🏆 ${nm(V.final[0])} gewinnt!</div><div class="card">`+V.final.map((p,i)=>`<div>${med[i]||(i+1)+'.'} ${nm(p)}</div>`).join('')+'</div>'}
+ // Ausbullen nur abfragen, wenn es für das Weiterkommen zählt
+ V.tables.forEach(T=>{if(!T.done)return;T.t.ties.filter(x=>x.from<T.need&&!x.done).forEach(x=>{const o=S.bull[x.k]||[];
+  h+=`<div class="card next"><div class="tag">GLEICHSTAND · ${T.title}</div>Ausbullen! Tippt an, wer ${o.length?'als Nächster':'am nächsten am Bull'} war:<div class="res">`+x.ids.filter(i=>!o.includes(i)).map(i=>`<button data-act="bull" data-k="${x.k}" data-v="${i}">${nm(i)}</button>`).join('')+'</div></div>'})});
+ if(V.byes&&V.byes.length)h+=`<div class="card">Freilos: <b>${V.byes.map(nm).join(', ')}</b></div>`;
+ V.sections.forEach(([t,ms])=>{if(!ms.length)return;h+=`<h2>${t}</h2>`+ms.map(m=>card(m,m===next)).join('')});
+ V.tables.forEach(T=>{h+=`<h2>${T.title}</h2><div class="card"><table><tr><th>#</th><th>Name</th><th>Sp</th><th>S</th><th>N</th><th>Legs</th></tr>`+T.t.rows.map((p,i)=>`<tr class="${T.done&&S.mode==='gruppen'&&i<2?'q':''}"><td>${i+1}</td><td>${nm(p.i)}</td><td>${p.sp}</td><td>${p.w}</td><td>${p.l}</td><td>${p.lf}:${p.la}</td></tr>`).join('')+'</table></div>'});
+ h+='<h2></h2>'+(S.ask?`<div class="card">Turnier wirklich beenden? Alle Ergebnisse werden gelöscht.<div class="res"><button data-act="no">Abbrechen</button><button data-act="reset" style="color:var(--rd)">Ja, löschen</button></div></div>`:'<button data-act="ask" style="width:100%">Neues Turnier</button>');
+ return h
+}
+
+function render(){
+ const app=document.getElementById('app');document.body.classList.toggle('viewer',!host);
+ document.getElementById('live').textContent=status;
+ if(host){app.innerHTML=S.started?play():setup();return}
+ const mine=S;S=remote||fresh();app.innerHTML=S.started?play():'<div class="card">Noch kein Turnier gestartet. Diese Seite aktualisiert sich von selbst.</div>';S=mine}
+async function connect(){
+ const $=i=>document.getElementById(i),base='https://www.gstatic.com/firebasejs/12.17.1/firebase-';
+ try{
+  const [A,D,U]=await Promise.all(['app','database','auth'].map(x=>import(base+x+'.js')));
+  const app=A.initializeApp(firebaseConfig),db=D.getDatabase(app),auth=U.getAuth(app),ref=D.ref(db,'turnier');
+  let seen=false,user=null,joined=false;
+  const join=()=>{if(!user||!seen||joined)return;joined=true;host=true;
+   if(!S.started&&remote)S=remote;
+   push=()=>D.set(ref,{s:JSON.stringify(S)}).then(()=>{status='🟢 Live: du bist Turnierleitung';$('live').textContent=status})
+    .catch(()=>{status='🔴 Nicht übertragen. Stimmt die UID in den Datenbankregeln?';$('live').textContent=status});
+   status='🟢 Live: du bist Turnierleitung';$('host').hidden=true;save();render()};
+  D.onValue(ref,v=>{remote=v.val()?JSON.parse(v.val().s):null;seen=true;if(!joined){status='🟢 Live-Ansicht';render();join()}},
+   ()=>{status='🔴 Kein Lesezugriff. Datenbankregeln prüfen.';render()});
+  U.onAuthStateChanged(auth,u=>{user=u;join();if(!u)$('host').hidden=false});
+  $('hostbtn').onclick=()=>$('login').style.display='block';
+  $('login').onsubmit=e=>{e.preventDefault();$('lerr').textContent='';U.signInWithEmailAndPassword(auth,$('mail').value,$('pw').value).catch(()=>$('lerr').textContent='Anmeldung fehlgeschlagen.')};
+ }catch(e){status='🔴 Keine Verbindung. Seite neu laden.';render()}
+}
+document.addEventListener('input',e=>{const i=e.target.dataset.i;if(i!=null){S.names[i]=e.target.value;save()}});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const d=b.dataset,a=d.act;
+ if(a==='more')S.names.push('');
+ if(a==='less')S.names.pop();
+ if(a==='mode')S.mode=d.v;
+ if(a==='bo')S.bo=+d.v;
+ if(a==='start'){const t=S.names.map(x=>x.trim()),err=document.getElementById('err');
+  if(t.some(x=>!x)){err.textContent='Bitte alle Namen eintragen.';return}
+  if(new Set(t.map(x=>x.toLowerCase())).size<t.length){err.textContent='Jeder Name darf nur einmal vorkommen.';return}
+  S.names=t;S.order=shuffle(t.map((_,i)=>i));S.res={};S.bull={};S.started=true;scrollTo(0,0)}
+ if(a==='res'){S.res[d.id]={a:+d.a,b:+d.b,x:+d.x,y:+d.y};S.bull={};S.edit=null}
+ if(a==='edit')S.edit=d.id;
+ if(a==='bull')(S.bull[d.k]=S.bull[d.k]||[]).push(+d.v);
+ if(a==='ask')S.ask=true;
+ if(a==='no')S.ask=false;
+ if(a==='reset'){const k={names:S.names,mode:S.mode,bo:S.bo};S=Object.assign(fresh(),k);scrollTo(0,0)}
+ save();render()});
+if(online){status='Verbinde …';connect()}
+render();
+</script>
+</body>
+</html>
